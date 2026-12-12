@@ -62,6 +62,12 @@ python3 scripts/validate_skill.py --profile agentskills path/to/skill-dir
 
 The Claude Code profile understands invocation controls, arguments, forked contexts, current boolean aliases, dynamic injection, and the 1,536-character listing cap. The portable profile enforces required `name` and `description` fields, name-directory matching, portable fields, string-to-string `metadata` maps, and the 1,024-character description cap.
 
+The parser supports common skill frontmatter including inline comments, folded
+and literal text, and block or single-line flow metadata maps. Duplicate keys
+and malformed maps are reported. Use a full YAML parser for advanced YAML
+features. The link check covers single-line Markdown destinations and reference
+definitions outside fenced examples and inline code.
+
 Top-level `version` produces a migration warning in both profiles. Use a
 quoted string under `metadata.version` for portable packages. By default
 warnings allow a successful exit. Use `--strict` to fail on any warning.
