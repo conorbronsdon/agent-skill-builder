@@ -17,6 +17,13 @@ class ValidateSkillTests(unittest.TestCase):
         )
         return directory
 
+    def test_listing_counts_separator_only_when_needed(self):
+        for length, over in [(735, False), (736, True)]:
+            skill = self.make_skill("listing", "name: listing\ndescription: " +
+                                    "x" * 800 + "\nwhen_to_use: " + "y" * length)
+            errors, _ = validate(skill)
+            self.assertEqual(any("truncates" in e for e in errors), over)
+
     def test_valid_portable_skill_passes(self):
         skill = self.make_skill(
             "data-review",
