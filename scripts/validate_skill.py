@@ -372,7 +372,8 @@ def validate(skill_dir, profile="claude-code"):
         if not description:
             warnings.append("no `description`; Claude Code will use the body's first paragraph")
         else:
-            combined = len(description) + len(frontmatter.get("when_to_use", ""))
+            when = frontmatter.get("when_to_use", "")
+            combined = len(description) + len(when) + int(bool(when))
             if combined > CLAUDE_LISTING_CAP:
                 errors.append(
                     f"description+when_to_use is {combined} chars; Claude Code truncates at {CLAUDE_LISTING_CAP}"
