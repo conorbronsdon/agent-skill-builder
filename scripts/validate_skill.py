@@ -61,6 +61,69 @@ NAME_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 FRONTMATTER = re.compile(r"\A---[ \t]*\n(.*?)^---[ \t]*(?:\n|\Z)(.*)\Z", re.M | re.S)
 
 
+def _outside_quotes(text):
+    """Yield unquoted character offsets, including delimiters and comments."""
+    quote = None
+    previous = None
+    i = 0
+    while i < len(text):
+        char = text[i]
+        if quote:
+            if quote == '"' and char == '\\':
+                i += 2
+                continue
+            if char == quote:
+                if quote == "'" and text[i + 1:i + 2] == "'":
+                    i += 2
+                    continue
+                quote = None
+        elif char in "'\"" and (previous is None or previous in "{[,:"):
+            quote = char
+        else:
+            yield i, char
+        if not char.isspace():
+            previous = char
+        i += 1
+    if quote:
+        raise ValueError("unterminated quoted scalar")
+
+
+def _uncomment(value):
+    for i, char in _outside_quotes(value):
+        if char == "#" and (i == 0 or value[i - 1].isspace()):
+            return value[:i].rstrip()
+    return value.rstrip()
+
+
+def _unquote(value):
+    if len(value) >= 2 and value[0] == value[-1] == "'":
+        return value[1:-1].replace("''", "'")
+    if len(value) >= 2 and value[0] == value[-1] == '"':
+        try:
+            return json.loads(value)
+        except ValueError:  # YAML also permits escapes outside the JSON subset.
+            return value[1:-1]
+    return value
+
+
+def _field_value(first, continuation):
+    """Measure scalar contents without counting block indicators or comments."""
+    if first.startswith(("'", '"')):
+        return _unquote(_uncomment(" ".join([first] + [s.strip() for s in continuation])).strip())
+    head = _uncomment(first)
+    if BLOCK_SCALAR_RE.fullmatch(head):
+        lines = list(continuation)
+        while lines and not lines[-1].strip():
+            lines.pop()
+        indent = min((len(s) - len(s.lstrip()) for s in lines if s.strip()), default=0)
+        lines = [s[indent:] for s in lines]
+        if head.startswith("|"):
+            return "\n".join(lines)
+        return " ".join(s for s in lines if s)
+    parts = [head] + [_uncomment(line.strip()) for line in continuation]
+    return " ".join(s for s in parts if s)
+
+
 def parse_frontmatter(text):
     """Return (mapping, body, error) for the supported YAML subset."""
     text = text.removeprefix("\ufeff")
@@ -68,23 +131,31 @@ def parse_frontmatter(text):
     if not match:
         return None, text, "missing or unterminated frontmatter block"
 
-    frontmatter = {}
+    fields = {}
     current_key = None
     for line in match.group(1).splitlines():
-        if not line.strip() or line.lstrip().startswith("#"):
-            continue
-        if re.match(r"^\s+", line):
-            if not current_key:
+        if not line.strip() or line[:1].isspace():
+            if current_key:
+                fields[current_key].append(line)
+            elif line.strip() and not line.lstrip().startswith("#"):
                 return None, match.group(2), f"orphaned nested frontmatter line: {line!r}"
-            frontmatter[current_key] += " " + line.strip()
             continue
-        key_value = re.match(r"^([A-Za-z_-]+):\s*(.*)$", line)
+        if line.startswith("#"):
+            continue
+        key_value = re.match(r"^([A-Za-z_-]+):(?:\s+(.*))?$", line)
         if not key_value:
             return None, match.group(2), f"unparseable frontmatter line: {line!r}"
         current_key = key_value.group(1)
-        if current_key in frontmatter:
+        if current_key in fields:
             return None, match.group(2), f"duplicate frontmatter key: {current_key!r}"
-        frontmatter[current_key] = key_value.group(2).strip().strip('"').strip("'")
+        fields[current_key] = [(key_value.group(2) or "").strip()]
+
+    frontmatter = {}
+    for key, (first, *continuation) in fields.items():
+        try:
+            frontmatter[key] = _field_value(first, continuation)
+        except ValueError as error:
+            return None, match.group(2), f"invalid {key}: {error}"
     return frontmatter, match.group(2), None
 
 
@@ -99,20 +170,27 @@ BLOCK_SCALAR_RE = re.compile(r"^[|>][-+0-9]*$")
 
 
 def _split_flow(inner):
-    """Split the inside of a flow collection on top-level commas."""
-    parts, depth, current = [], 0, ""
-    for char in inner:
+    """Split a one-line flow mapping at top-level commas and key separators."""
+    entries, stack = [], []
+    start, colon = 0, None
+    for i, char in _outside_quotes(inner + ","):
         if char in "[{":
-            depth += 1
+            stack.append("]" if char == "[" else "}")
         elif char in "]}":
-            depth -= 1
-        if char == "," and depth == 0:
-            parts.append(current)
-            current = ""
-        else:
-            current += char
-    parts.append(current)
-    return [part.strip() for part in parts if part.strip()]
+            if not stack or stack.pop() != char:
+                raise ValueError("mismatched flow collection")
+        elif not stack and char == ":" and colon is None:
+            colon = i
+        elif not stack and char == ",":
+            if not inner[start:i].strip() and i == len(inner):
+                break
+            if colon is None or not inner[start:colon].strip():
+                raise ValueError("expected a key and colon in flow mapping")
+            entries.append((inner[start:colon].strip(), inner[colon + 1:i].strip()))
+            start, colon = i + 1, None
+    if stack:
+        raise ValueError("unclosed flow collection")
+    return entries
 
 
 def _metadata_value_issue(key, value, nested_lines):
@@ -155,7 +233,7 @@ def metadata_issues(text):
     if start is None:
         return [], []
 
-    inline = lines[start].split(":", 1)[1].strip()
+    inline = _uncomment(lines[start].split(":", 1)[1].strip())
     block = []
     for line in lines[start + 1:]:
         if line.strip() and not re.match(r"^\s", line):
@@ -163,9 +241,17 @@ def metadata_issues(text):
         if line.strip() and not line.lstrip().startswith("#"):
             block.append(line)
 
-    structural, typed = [], []
+    structural, typed, seen = [], [], set()
 
     def record(key, value, nested):
+        if YAML_NON_STRING_SCALAR.fullmatch(key):
+            typed.append(f"metadata key `{key}` is a non-string YAML scalar; quote the key")
+        key = _unquote(key)
+        if key in seen:
+            structural.append(f"duplicate metadata key: {key!r}")
+        seen.add(key)
+        if value and nested and not value.startswith(("[", "{")):
+            return  # a continued scalar is one string
         problem, typed_problem = _metadata_value_issue(key, value, nested)
         if problem:
             structural.append(problem)
@@ -174,9 +260,11 @@ def metadata_issues(text):
 
     if inline and not inline.startswith("#"):
         if inline.startswith("{") and inline.endswith("}"):
-            for entry in _split_flow(inline[1:-1]):
-                key, _, value = entry.partition(":")
-                record(key.strip().strip("\"'"), value.strip(), [])
+            try:
+                for key, value in _split_flow(inline[1:-1]):
+                    record(key, value, [])
+            except ValueError as error:
+                structural.append(f"invalid `metadata`: {error}")
         elif inline.startswith("["):
             structural.append("`metadata` is a list; Agent Skills requires a map of string keys to string values")
         else:
@@ -184,6 +272,7 @@ def metadata_issues(text):
         return structural, typed
 
     if not block:
+        structural.append("`metadata` is empty; use {} for an empty map")
         return structural, typed
     child_indent = len(block[0]) - len(block[0].lstrip())
     if block[0].lstrip().startswith("-"):
@@ -198,13 +287,10 @@ def metadata_issues(text):
             continue
         entry = re.match(r"^\s*(\"[^\"]*\"|'[^']*'|[^:#]+?)\s*:(?:\s+(.*))?$", line)
         if entry:
-            entries.append([entry.group(1).strip("\"'"), (entry.group(2) or "").strip(), []])
-        elif entries:
-            entries[-1][2].append(line)
+            entries.append([entry.group(1), _uncomment((entry.group(2) or "").strip()), []])
+        else:
+            structural.append("invalid `metadata` entry; expected key: value")
     for key, value, nested in entries:
-        # A plain scalar continued on deeper lines is still one string.
-        if value and nested:
-            continue
         record(key, value, nested)
     return structural, typed
 
@@ -352,6 +438,18 @@ def prose_lines(body):
             yield line
 
 
+def link_targets(prose):
+    """Single-line Markdown links and reference definitions outside code spans."""
+    destination = r"""(?:<([^>]+)>|((?:\\.|[^()\s\\]|\([^()]*\))+))"""
+    title = r"""(?:\s+(?:"[^"]*"|'[^']*'|\([^()]*\)))?"""
+    inline = re.compile(r"\]\(\s*" + destination + title + r"\s*\)")
+    reference = re.compile(r"^ {0,3}\[[^\]]+\]:\s*" + destination + title + r"\s*$")
+    for line in prose.splitlines():
+        line = re.sub(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)", "", line)
+        for match in (*inline.finditer(line), *reference.finditer(line)):
+            yield re.sub(r"\\([() #])", r"\1", match[1] or match[2])
+
+
 def validate(skill_dir, profile="claude-code"):
     errors, warnings = [], []
     directory = Path(skill_dir).resolve()
@@ -387,7 +485,7 @@ def validate(skill_dir, profile="claude-code"):
             errors.append("`name` must be <=64 lowercase letters, digits, and single hyphens")
         elif name != directory.name:
             errors.append(f"Agent Skills requires name `{name}` to match directory `{directory.name}`")
-        if not description:
+        if not description.strip():
             errors.append("Agent Skills requires a non-empty `description`")
         elif len(description) > AGENT_SKILLS_DESC_CAP:
             errors.append(f"description is {len(description)} chars; Agent Skills cap is {AGENT_SKILLS_DESC_CAP}")
@@ -395,7 +493,7 @@ def validate(skill_dir, profile="claude-code"):
         if compatibility and len(compatibility) > 500:
             errors.append("`compatibility` exceeds the Agent Skills 500-character cap")
     else:
-        if not description:
+        if not description.strip():
             warnings.append("no `description`; Claude Code will use the body's first paragraph")
         else:
             when = frontmatter.get("when_to_use", "")
@@ -415,7 +513,10 @@ def validate(skill_dir, profile="claude-code"):
                 "Claude Code registers both as commands; portable Agent Skills require them to match"
             )
 
-    structural, typed = metadata_issues(text)
+    try:
+        structural, typed = metadata_issues(text)
+    except ValueError as error:
+        structural, typed = [f"invalid `metadata`: {error}"], []
     if profile == "agentskills":
         errors.extend(structural)
         warnings.extend(typed)
@@ -459,13 +560,17 @@ def validate(skill_dir, profile="claude-code"):
         warnings.append("`context: fork` body lacks an explicit task or structured instructions")
 
     prose_without_fences = "\n".join(prose_lines(body))
-    for link in re.findall(r"\]\(([^)\n]+)\)", prose_without_fences):
+    for link in link_targets(prose_without_fences):
         if re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*:|^//", link):
             continue
-        target = re.sub(r"""\s+["'][^"']*["']$""", "", link.strip())
-        path = unquote(re.split(r"[?#]", target.strip("<>"), maxsplit=1)[0])
-        if path and not (directory / path).exists():
-            errors.append(f"broken relative link: {link}")
+        try:
+            path = unquote(re.split(r"[?#]", link, maxsplit=1)[0], errors="strict")
+            if "\x00" in path:
+                raise ValueError("null byte")
+            if path and not (directory / path).exists():
+                errors.append(f"broken relative link: {link}")
+        except (OSError, ValueError):
+            errors.append(f"invalid relative link: {link}")
 
     body_lines = len(body.splitlines())
     if body_lines > BODY_LINE_MAX:

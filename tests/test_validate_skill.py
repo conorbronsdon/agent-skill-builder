@@ -27,6 +27,37 @@ class ValidateSkillTests(unittest.TestCase):
             errors, _ = validate(skill)
             self.assertEqual(any("truncates" in e for e in errors), over)
 
+    def test_description_limits_exclude_comments_and_block_markers(self):
+        for value in ('>- # note\n  ' + 'x' * 1024, '"%s" # note' % ('x' * 1024),
+                      '|-\n  ' + 'y' * 511 + '\n  ' + 'x' * 512):
+            skill = self.make_skill("guide", "name: guide # keep\ndescription: " + value)
+            self.assertEqual(validate(skill, "agentskills"), ([], []))
+
+    def test_empty_descriptions_are_missing(self):
+        for value in ["# see body", ">-", '""', "'  '"]:
+            skill = self.make_skill("guide", "name: guide\ndescription: " + value)
+            errors, _ = validate(skill, "agentskills")
+            self.assertTrue(any("non-empty" in e for e in errors), value)
+
+    def test_literal_lines_and_comments(self):
+        header = ("---\nname: 'guide' # note\ndescription: |-\n"
+                  "  # hash\n  It's here\n  ---\nwhen_to_use: 'it''s # here' # note\n"
+                  "disable-model-invocation: true # user-only\n---\nBody")
+        fm, body, error = parse_frontmatter(header)
+        self.assertIsNone(error)
+        self.assertEqual(fm, {"name": "guide", "description": "# hash\nIt's here\n---",
+                              "when_to_use": "it's # here", "disable-model-invocation": "true"})
+        self.assertEqual(body, "Body")
+
+    def test_double_quote_escapes_and_punctuation(self):
+        fm, _, error = parse_frontmatter('---\nname: guide\ndescription: "a \\"#\\" b" # ignored\n---')
+        self.assertIsNone(error)
+        self.assertEqual(fm["description"], 'a "#" b')
+
+    def test_reject_unterminated_and_missing_separator(self):
+        for field in ['name:guide', 'description: "unfinished']:
+            self.assertIsNotNone(parse_frontmatter("---\n" + field + "\n---")[2])
+
     def test_version_migration(self):
         header = "name: guide\ndescription: Guide to reviews."
         for profile in ("claude-code", "agentskills"):
@@ -76,6 +107,18 @@ class ValidateSkillTests(unittest.TestCase):
         errors, warnings = validate(skill)
         self.assertEqual(errors, ["broken relative link: missing-real.md"])
         self.assertEqual(warnings, [])
+
+    def test_link_titles_parentheses_and_references(self):
+        body = ('`[example](fake)` [guide](<https://example.org/docs>)\n'
+                '[v1](plan(v1).md "Client\'s plan")\n'
+                '[v2](plan\\(v2\\).md)\n[docs]: <a file.md>\n'
+                '[malformed](file%00.md)\n[missing]: deleted.md')
+        skill = self.make_skill("guide", "name: guide\ndescription: Guide.", body)
+        for filename in ["plan(v1).md", "plan(v2).md", "a file.md"]:
+            (skill / filename).touch()
+        errors, _ = validate(skill)
+        self.assertEqual(errors, ["invalid relative link: file%00.md",
+                                  "broken relative link: deleted.md"])
 
     def test_newline_does_not_make_an_extra_body_line(self):
         skill = self.make_skill("guide", "name: guide\ndescription: Guide.",
@@ -316,6 +359,41 @@ class MetadataValueTests(unittest.TestCase):
             "name: data-review\ndescription: Reviews data when requested.\n" + metadata,
         )
         return validate(skill, "agentskills")
+
+    def test_flow_quotes_delimiters_and_comments(self):
+        for metadata in (
+            """metadata: {author: "Family, Given", title: "plan: [one] # two"} # notes""",
+            """metadata: {'group:name': 'it''s, true', "v": "1.0",}""",
+            r'''metadata: {owner: "team \"A\", docs", summary: "quotes", "yes": ok}''',
+            "metadata: {}",
+        ):
+            self.assertEqual(self.portable(metadata), ([], []), metadata)
+
+    def test_malformed_metadata(self):
+        for metadata in ("metadata:", "metadata: {a: [x, y}", "metadata: {missing}",
+                         "metadata: {a: x,, b: y}", "metadata:\n  missing-colon",
+                         'metadata: {title: "never ended}'):
+            self.assertTrue(self.portable(metadata)[0], metadata)
+
+    def test_duplicate_metadata(self):
+        for metadata in ("metadata: {author: x, 'author': y}",
+                         'metadata:\n  author: team\n  "author": people'):
+            errors, _ = self.portable(metadata)
+            self.assertTrue(any("duplicate metadata key" in e for e in errors))
+
+    def test_flow_entry_after_comma_and_bracket_in_quote(self):
+        errors, warnings = self.portable('metadata: {note: "one, [two", tags: [a, b], enabled: true}')
+        self.assertEqual(len(errors), 1)
+        self.assertIn("metadata.tags", errors[0])
+        self.assertEqual(len(warnings), 1)
+        self.assertIn("metadata.enabled", warnings[0])
+
+    def test_empty_with_comment_and_non_string_key(self):
+        errors, warnings = self.portable('metadata:\n  123: text\n  description: # empty')
+        self.assertFalse(errors)
+        self.assertEqual(len(warnings), 2)
+        self.assertIn("metadata key", warnings[0])
+        self.assertIn("empty", warnings[1])
 
     def test_flow_list_value_fails_portable_profile(self):
         errors, warnings = self.portable("metadata: {tags: [a, b]}")
