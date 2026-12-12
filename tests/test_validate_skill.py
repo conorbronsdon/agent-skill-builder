@@ -1,3 +1,6 @@
+import contextlib
+import io
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -23,6 +26,64 @@ class ValidateSkillTests(unittest.TestCase):
                                     "x" * 800 + "\nwhen_to_use: " + "y" * length)
             errors, _ = validate(skill)
             self.assertEqual(any("truncates" in e for e in errors), over)
+
+    def test_version_migration(self):
+        header = "name: guide\ndescription: Guide to reviews."
+        for profile in ("claude-code", "agentskills"):
+            for field, warning in [('version: "1.0"', True),
+                                   ('metadata:\n  version: "1.0"', False)]:
+                with self.subTest(profile=profile, field=field):
+                    skill = self.make_skill("guide", header + "\n" + field)
+                    errors, warnings = validate(skill, profile)
+                    self.assertEqual(errors, [])
+                    self.assertEqual(any("metadata.version" in w for w in warnings), warning)
+
+    def test_json_and_strict(self):
+        skill = self.make_skill("guide", 'name: guide\ndescription: Guide.\nversion: "2"')
+        clean = self.make_skill("plain", "name: plain\ndescription: Example.")
+        for strict in (True, False):
+            args = ["--profile", "agentskills", "--json", str(skill), str(clean)]
+            if strict:
+                args.insert(0, "--strict")
+            with contextlib.redirect_stdout(io.StringIO()) as output:
+                code = validate_skill.main(args)
+            report = json.loads(output.getvalue())
+            self.assertEqual((report["failed"], code), (int(strict), int(strict)))
+            self.assertEqual([r["passed"] for r in report["skills"]], [not strict, True])
+            self.assertTrue(report["skills"][0]["warnings"])
+
+    def test_malformed_utf8_does_not_stop_batch(self):
+        bad = self.make_skill("bad", "name: bad")
+        (bad / "SKILL.md").write_bytes(b"\xff")
+        good = self.make_skill("good", "name: good\ndescription: Example.")
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            code = validate_skill.main(["--json", str(bad), str(good)])
+        self.assertEqual(code, 1)
+        rows = json.loads(output.getvalue())["skills"]
+        self.assertIn("UTF-8", rows[0]["errors"][0])
+        self.assertTrue(rows[1]["passed"])
+
+    def test_delimiter_is_an_entire_line(self):
+        self.assertTrue(parse_frontmatter("---\nname: x\n---broken\n")[2])
+        self.assertIsNone(parse_frontmatter("---\nname: x\n---  ")[2])
+
+    def test_examples_and_encoded_links(self):
+        body = ("~~~~markdown\n~~~\n[example](missing.md) [TODO fill]\n"
+                "```\n~~~~~\n[guide](a%20b.md#section)\n"
+                '[guide](<a b.md> "Read this")\n[real](missing-real.md)')
+        skill = self.make_skill("guide", "name: guide\ndescription: Guide.", body)
+        (skill / "a b.md").touch()
+        errors, warnings = validate(skill)
+        self.assertEqual(errors, ["broken relative link: missing-real.md"])
+        self.assertEqual(warnings, [])
+
+    def test_newline_does_not_make_an_extra_body_line(self):
+        skill = self.make_skill("guide", "name: guide\ndescription: Guide.",
+                                "x\n" * 498 + "x")  # helper adds one blank line
+        self.assertEqual(validate(skill), ([], []))
+        with (skill / "SKILL.md").open("a", encoding="utf-8") as stream:
+            stream.write("extra\n")
+        self.assertIn("501 lines", validate(skill)[1][0])
 
     def test_valid_portable_skill_passes(self):
         skill = self.make_skill(
@@ -302,16 +363,6 @@ class MetadataValueTests(unittest.TestCase):
         self.assertEqual(warnings, [
             "`metadata.tags` is a list; Agent Skills metadata values must be strings (not portable)"
         ])
-
-
-class VersionKeyTests(unittest.TestCase):
-    def test_version_is_accepted_under_both_profiles(self):
-        """`version` was in the pre-refactor KNOWN_KEYS. Dropping it turned an
-        optional portable field into a warning under claude-code and a hard
-        error (exit 1) under agentskills, breaking CI for any skill carrying
-        it -- with no changelog entry."""
-        self.assertIn("version", validate_skill.CLAUDE_KEYS)
-        self.assertIn("version", validate_skill.AGENT_SKILLS_KEYS)
 
 
 if __name__ == "__main__":

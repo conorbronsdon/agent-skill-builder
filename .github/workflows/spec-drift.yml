@@ -15,8 +15,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Check pinned spec snapshot against live docs
         id: drift
+        shell: bash
         run: |
-          python3 scripts/check_spec_freshness.py | tee drift.log
+          set -o pipefail
+          python3 scripts/check_spec_freshness.py 2>&1 | tee drift.log
         continue-on-error: true
       - name: Open issue on drift
         if: steps.drift.outcome == 'failure'
