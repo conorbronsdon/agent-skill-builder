@@ -2,18 +2,20 @@
 """Validate agent skill directories against a runtime-specific profile.
 
 Usage:
-    validate_skill.py [--profile claude-code|agentskills] <skill-dir> [...]
+    validate_skill.py [--profile claude-code|agentskills] [--strict] [--json] <skill-dir> [...]
 
-Exit 0 = all skills pass (warnings allowed), 1 = any error, 2 = bad usage.
+Exit 0 = pass, 1 = errors or warnings in strict mode, 2 = bad usage.
 The parser intentionally supports the frontmatter shapes used by skills without
 adding a PyYAML dependency. Portable Agent Skills should also be checked with
 the upstream `skills-ref validate` command when it is available.
 """
 
 import argparse
+import json
 import re
 import sys
 from pathlib import Path
+from urllib.parse import unquote
 
 
 CLAUDE_KEYS = {
@@ -56,10 +58,13 @@ PLACEHOLDER_RE = re.compile(
 NAME_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 
 
+FRONTMATTER = re.compile(r"\A---[ \t]*\n(.*?)^---[ \t]*(?:\n|\Z)(.*)\Z", re.M | re.S)
+
+
 def parse_frontmatter(text):
     """Return (mapping, body, error) for the supported YAML subset."""
     text = text.removeprefix("\ufeff")
-    match = re.match(r"^---\n(.*?)\n---\n?(.*)$", text, re.S)
+    match = FRONTMATTER.match(text)
     if not match:
         return None, text, "missing or unterminated frontmatter block"
 
@@ -142,7 +147,7 @@ def metadata_issues(text):
     contract outright; typed problems are unquoted scalars such as `3`, `1.0`,
     or `true` that generic YAML loaders turn into numbers or booleans.
     """
-    match = re.match(r"^---\n(.*?)\n---", text.removeprefix("\ufeff"), re.S)
+    match = FRONTMATTER.match(text.removeprefix("\ufeff"))
     if not match:
         return [], []
     lines = match.group(1).splitlines()
@@ -333,6 +338,20 @@ def injected_commands(body):
     return commands
 
 
+def prose_lines(body):
+    """Yield non-example lines, respecting the opening fence length and marker."""
+    fence = None
+    for line in body.splitlines():
+        match = re.match(r"^ {0,3}(`{3,}|~{3,})(.*)$", line)
+        if fence:
+            if match and match[1].startswith(fence) and not match[2].strip():
+                fence = None
+        elif match and not (match[1][0] == "`" and "`" in match[2]):
+            fence = match[1]
+        else:
+            yield line
+
+
 def validate(skill_dir, profile="claude-code"):
     errors, warnings = [], []
     directory = Path(skill_dir).resolve()
@@ -340,7 +359,10 @@ def validate(skill_dir, profile="claude-code"):
     if not skill_file.is_file():
         return [f"{directory}: no SKILL.md"], []
 
-    text = skill_file.read_text(encoding="utf-8")
+    try:
+        text = skill_file.read_text(encoding="utf-8")
+    except (OSError, UnicodeError) as error:
+        return [f"{skill_file}: could not read UTF-8 text ({error})"], []
     frontmatter, body, error = parse_frontmatter(text)
     if error:
         return [f"{skill_file}: {error}"], []
@@ -350,6 +372,10 @@ def validate(skill_dir, profile="claude-code"):
         if key not in known_keys:
             message = f"unknown {profile} frontmatter key `{key}`"
             (warnings if profile == "claude-code" else errors).append(message)
+
+    if "version" in frontmatter:
+        warnings.append("top-level `version` is not portable. Move it to "
+                        "`metadata.version` as a quoted string for skills-ref.")
 
     name = frontmatter.get("name", "")
     description = frontmatter.get("description", "")
@@ -432,16 +458,19 @@ def validate(skill_dir, profile="claude-code"):
     if frontmatter.get("context") == "fork" and not re.search(r"^\s*(?:\d+\.|- |## )", body, re.M):
         warnings.append("`context: fork` body lacks an explicit task or structured instructions")
 
-    for link in re.findall(r"\]\((?!https?://|#|mailto:)([^)]+)\)", body):
-        path = link.split("#", 1)[0].strip("<>")
-        if path and not (directory / path).resolve().exists():
+    prose_without_fences = "\n".join(prose_lines(body))
+    for link in re.findall(r"\]\(([^)\n]+)\)", prose_without_fences):
+        if re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*:|^//", link):
+            continue
+        target = re.sub(r"""\s+["'][^"']*["']$""", "", link.strip())
+        path = unquote(re.split(r"[?#]", target.strip("<>"), maxsplit=1)[0])
+        if path and not (directory / path).exists():
             errors.append(f"broken relative link: {link}")
 
-    body_lines = body.count("\n") + 1
+    body_lines = len(body.splitlines())
     if body_lines > BODY_LINE_MAX:
         warnings.append(f"body is {body_lines} lines (> {BODY_LINE_MAX}); move conditional detail to references")
 
-    prose_without_fences = re.sub(r"```.*?```", "", text, flags=re.S)
     if PLACEHOLDER_RE.search(prose_without_fences):
         warnings.append("possible unfilled scaffold placeholder outside a fenced template")
 
@@ -454,19 +483,27 @@ def validate(skill_dir, profile="claude-code"):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--profile", choices=("claude-code", "agentskills"), default="claude-code")
+    parser.add_argument("--json", action="store_true", help="print a machine-readable report")
+    parser.add_argument("--strict", action="store_true", help="fail on warnings as well as errors")
     parser.add_argument("skill_dirs", nargs="+")
     args = parser.parse_args(argv)
 
-    failed = False
+    results = []
     for skill_dir in args.skill_dirs:
         errors, warnings = validate(skill_dir, args.profile)
-        status = "FAIL" if errors else "PASS"
-        print(f"\n{skill_dir} [{args.profile}]: {status}")
-        for error in errors:
-            print(f"  ERROR: {error}")
-        for warning in warnings:
-            print(f"  warning: {warning}")
-        failed |= bool(errors)
+        passed = not errors and not (args.strict and warnings)
+        results.append(dict(path=skill_dir, passed=passed, errors=errors, warnings=warnings))
+        if not args.json:
+            status = "PASS" if passed else "FAIL"
+            print(f"\n{skill_dir} [{args.profile}]: {status}")
+            for error in errors:
+                print(f"  ERROR: {error}")
+            for warning in warnings:
+                print(f"  warning: {warning}")
+    failed = sum(not row["passed"] for row in results)
+    if args.json:
+        print(json.dumps(dict(profile=args.profile, strict=args.strict, failed=failed,
+                              skills=results), indent=2))
     return 1 if failed else 0
 
 

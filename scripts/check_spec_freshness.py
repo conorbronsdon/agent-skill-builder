@@ -22,7 +22,10 @@ def snapshot_date(text):
     match = re.search(r"\*\*Snapshot:\*\*\s*(\d{4})-(\d{2})-(\d{2})", text)
     if not match:
         return None
-    return date(int(match[1]), int(match[2]), int(match[3]))
+    try:
+        return date(int(match[1]), int(match[2]), int(match[3]))
+    except ValueError:
+        return None
 
 
 def snapshot_fields(text):
@@ -40,6 +43,8 @@ def live_frontmatter_section(text):
             continue
         if not in_section:
             continue
+        if line.lstrip().startswith("#"):
+            break
         if re.match(r"^\|\s*Field\s*\|", line):
             in_table = True
         if in_table:
@@ -68,6 +73,9 @@ def main():
 
     age = (date.today() - pinned_date).days
     print(f"snapshot age: {age} days")
+    if age < 0:
+        print("ERROR: snapshot date is in the future")
+        return 1
     if age > MAX_AGE_DAYS:
         print(f"STALE: snapshot older than {MAX_AGE_DAYS} days; re-verify against {DOCS_URL}")
         return 1

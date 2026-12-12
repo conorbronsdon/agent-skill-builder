@@ -62,6 +62,17 @@ python3 scripts/validate_skill.py --profile agentskills path/to/skill-dir
 
 The Claude Code profile understands invocation controls, arguments, forked contexts, current boolean aliases, dynamic injection, and the 1,536-character listing cap. The portable profile enforces required `name` and `description` fields, name-directory matching, portable fields, string-to-string `metadata` maps, and the 1,024-character description cap.
 
+Top-level `version` produces a migration warning in both profiles. Use a
+quoted string under `metadata.version` for portable packages. By default
+warnings allow a successful exit. Use `--strict` to fail on any warning.
+For a machine-readable report add `--json`. The report names the profile,
+counts failed directories and lists each path with its errors and warnings.
+Invalid UTF-8 in one skill does not interrupt the remaining checks.
+
+```bash
+python3 scripts/validate_skill.py --profile agentskills --strict --json examples/portable-skill
+```
+
 For portable releases, also run the upstream validator when available:
 
 ```bash

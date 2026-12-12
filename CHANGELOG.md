@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Preserve the weekly spec checker exit status when saving its log. Reject invalid or future snapshot dates and avoid reading unrelated tables.
+
+- Warn about top-level `version` in both profiles and recommend a quoted `metadata.version`. Add `--strict` for CI and `--json` for machine-readable batch reports.
+- Handle unreadable skill files individually, require whole-line frontmatter delimiters, correct the 500-line boundary and skip fenced link and placeholder examples.
+
 - Split validation into `claude-code` and `agentskills` profiles, including portable required fields, name-directory matching, and profile-specific description limits.
 - Fix named-argument detection and support current Claude Code boolean aliases plus the `background` field.
 - Reject argument interpolation and mutating commands inside dynamic context injection.

@@ -1,4 +1,9 @@
 import unittest
+import shutil
+import subprocess
+import tempfile
+import textwrap
+from pathlib import Path
 from unittest.mock import patch
 
 from scripts import check_spec_freshness as freshness
@@ -13,6 +18,30 @@ class FakeResponse:
 
 
 class SpecFreshnessTests(unittest.TestCase):
+    def test_invalid_date(self):
+        self.assertIsNone(freshness.snapshot_date("**Snapshot:** 2026-02-30"))
+
+    def test_next_heading_does_not_supply_unrelated_table(self):
+        text = "# Frontmatter reference\nUnavailable\n## Other\n| Field |\n| `x` |"
+        self.assertEqual(freshness.live_fields(text), set())
+
+    @unittest.skipUnless(shutil.which("bash"), "requires bash")
+    def test_weekly_check_preserves_failure_through_tee(self):
+        root = Path(__file__).resolve().parents[1]
+        workflow = (root / ".github/workflows/spec-drift.yml").read_text(encoding="utf-8")
+        command = textwrap.dedent(workflow.split("id: drift", 1)[1].split(
+            "run: |", 1)[1].split("continue-on-error:", 1)[0])
+        with tempfile.TemporaryDirectory() as tmp:
+            script = Path(tmp) / "scripts/check_spec_freshness.py"
+            script.parent.mkdir()
+            for result in (0, 1, 2):
+                script.write_text(f"print('diagnostic')\nraise SystemExit({result})\n",
+                                  encoding="utf-8")
+                run = subprocess.run(["bash", "-e", "-c", command], cwd=tmp,
+                                     text=True, capture_output=True)
+                self.assertEqual(run.returncode, result, run.stderr)
+                self.assertIn("diagnostic", (Path(tmp) / "drift.log").read_text())
+
     def test_extracts_padded_live_table(self):
         page = """# Frontmatter reference
 
