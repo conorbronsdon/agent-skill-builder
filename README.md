@@ -68,8 +68,9 @@ and malformed maps are reported. Use a full YAML parser for advanced YAML
 features. The link check covers single-line Markdown destinations and reference
 definitions outside fenced examples and inline code.
 
-Top-level `version` produces a migration warning in both profiles. Use a
-quoted string under `metadata.version` for portable packages. By default
+Top-level `version` is an error in the portable profile, because it is not in
+the Agent Skills spec and `skills-ref` rejects it. The Claude Code profile warns
+that the field is ignored. Use a quoted string under `metadata.version`. By default
 warnings allow a successful exit. Use `--strict` to fail on any warning.
 For a machine-readable report add `--json`. The report names the profile,
 counts failed directories and lists each path with its errors and warnings.

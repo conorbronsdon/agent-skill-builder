@@ -58,19 +58,23 @@ class ValidateSkillTests(unittest.TestCase):
         for field in ['name:guide', 'description: "unfinished']:
             self.assertIsNotNone(parse_frontmatter("---\n" + field + "\n---")[2])
 
-    def test_version_migration(self):
+    def test_top_level_version(self):
         header = "name: guide\ndescription: Guide to reviews."
+        skill = self.make_skill("guide", header + '\nversion: "1.0"')
+        self.assertEqual(validate(skill, "agentskills"), ([
+            "top-level `version` is not in the Agent Skills spec, and skills-ref rejects it. "
+            "Move it to `metadata.version` as a quoted string."], []))
+        self.assertEqual(validate(skill, "claude-code"), ([], [
+            "Claude Code ignores top-level `version`. Move it to `metadata.version` "
+            "as a quoted string."]))
+
+        skill = self.make_skill("guide", header + '\nmetadata:\n  version: "1.0"')
         for profile in ("claude-code", "agentskills"):
-            for field, warning in [('version: "1.0"', True),
-                                   ('metadata:\n  version: "1.0"', False)]:
-                with self.subTest(profile=profile, field=field):
-                    skill = self.make_skill("guide", header + "\n" + field)
-                    errors, warnings = validate(skill, profile)
-                    self.assertEqual(errors, [])
-                    self.assertEqual(any("metadata.version" in w for w in warnings), warning)
+            with self.subTest(profile=profile):
+                self.assertEqual(validate(skill, profile), ([], []))
 
     def test_json_and_strict(self):
-        skill = self.make_skill("guide", 'name: guide\ndescription: Guide.\nversion: "2"')
+        skill = self.make_skill("guide", 'name: guide\ndescription: Guide.\nmetadata:\n  revision: 2')
         clean = self.make_skill("plain", "name: plain\ndescription: Example.")
         for strict in (True, False):
             args = ["--profile", "agentskills", "--json", str(skill), str(clean)]
