@@ -22,11 +22,10 @@ CLAUDE_KEYS = {
     "name", "description", "when_to_use", "argument-hint", "arguments",
     "disable-model-invocation", "user-invocable", "allowed-tools",
     "disallowed-tools", "model", "effort", "context", "agent", "background",
-    "hooks", "paths", "shell", "license", "compatibility", "metadata", "version",
+    "hooks", "paths", "shell", "license", "compatibility", "metadata",
 }
 AGENT_SKILLS_KEYS = {
     "name", "description", "license", "compatibility", "metadata", "allowed-tools",
-    "version",
 }
 TRUE_VALUES = {"true", "yes", "on", "1"}
 FALSE_VALUES = {"false", "no", "off", "0"}
@@ -467,13 +466,18 @@ def validate(skill_dir, profile="claude-code"):
 
     known_keys = CLAUDE_KEYS if profile == "claude-code" else AGENT_SKILLS_KEYS
     for key in frontmatter:
-        if key not in known_keys:
+        if key == "version":
+            # Common enough in published skills to name the fix.
+            if profile == "claude-code":
+                warnings.append("Claude Code ignores top-level `version`. Move it to "
+                                "`metadata.version` as a quoted string.")
+            else:
+                errors.append("top-level `version` is not in the Agent Skills spec, and "
+                              "skills-ref rejects it. Move it to `metadata.version` "
+                              "as a quoted string.")
+        elif key not in known_keys:
             message = f"unknown {profile} frontmatter key `{key}`"
             (warnings if profile == "claude-code" else errors).append(message)
-
-    if "version" in frontmatter:
-        warnings.append("top-level `version` is not portable. Move it to "
-                        "`metadata.version` as a quoted string for skills-ref.")
 
     name = frontmatter.get("name", "")
     description = frontmatter.get("description", "")
