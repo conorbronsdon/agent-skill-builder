@@ -117,26 +117,28 @@ def _unquote(value):
 
 
 NESTED_ENTRY_RE = re.compile(
-    r"""^(\s*)((?:-(?:\s+|$))*)((?:"[^"]*"|'[^']*'|[^\s:#'"\[{][^:#]*?)\s*:(?=\s|$))?\s*(.*)$"""
+    r"""^(\s*)((?:-(?:\s+|$))*)((?:"[^"]*"|'[^']*'|[^\s:#'"\[{](?:[^:#]|:(?=\S))*?)\s*:(?=\s|$))?\s*(.*)$"""
 )
 
 
 def _nested_lines(lines):
     """Uncomment the lines of a nested block map or list, one entry at a time."""
-    plain_indent = None  # set while lines indented deeper continue a plain scalar
+    scalar_indent = None  # set while lines indented deeper continue a plain or block scalar
+    literal = False  # in a block scalar, where " #" is text
     for line in lines:
         if not line.strip():
             continue
         indent = len(line) - len(line.lstrip())
-        if plain_indent is not None and indent > plain_indent:
-            yield _uncomment_plain(line.strip())
+        if scalar_indent is not None and indent > scalar_indent:
+            yield line.strip() if literal else _uncomment_plain(line.strip())
             continue
         margin, dashes, key, value = NESTED_ENTRY_RE.match(line).groups()
         value = _uncomment(value)
         if value and value[0] not in "'\"[{":
-            plain_indent = len(margin + dashes) if key else len(margin)
+            scalar_indent = len(margin + dashes) if key else len(margin) if dashes else 0
         else:
-            plain_indent = None
+            scalar_indent = None
+        literal = bool(BLOCK_SCALAR_RE.fullmatch(value))
         yield " ".join(s for s in (dashes.strip(), key, value) if s)
 
 

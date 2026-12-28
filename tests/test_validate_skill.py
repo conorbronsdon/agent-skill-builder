@@ -368,6 +368,7 @@ class PlainScalarQuoteTests(unittest.TestCase):
             ('Check\n  "this," "that," or\n  \'twas, "x # note', 'Check "this," "that," or \'twas, "x'),
             ('\n  Check "this," "that', 'Check "this," "that'),
             ('# note\n  Check, "that', 'Check, "that'),
+            ('\n    Check\n  - "this, \'that', 'Check - "this, \'that'),
         ):
             with self.subTest(source=source):
                 skill = self.make_skill("demo", "name: demo\ndescription: " + source)
@@ -399,6 +400,9 @@ class PlainScalarQuoteTests(unittest.TestCase):
             ('["a", # it\'s\n  b: "c # d", # note\n  e]', '["a", b: "c # d", e]'),
             ('[a, "b\n  # c", # it\'s\n  \'d, "e\n  f\'] # note', '[a, "b # c", \'d, "e f\']'),
             ('\n  - "a # b" # note\n  - n: x\n    m: "c # d"', '- "a # b" - n: x m: "c # d"'),
+            ('\n  a: | # note\n    "b # c"\n    # d\n  e: f # note', 'a: | "b # c" # d e: f'),
+            ('\n  - >-\n    b, "c # d\n  - e # note', '- >- b, "c # d - e'),
+            ('\n  a:b: "c # d"', 'a:b: "c # d"'),
             ('\n  a: say\n    "b, \'c # note\n  d: "e # f"', 'a: say "b, \'c d: "e # f"'),
         ):
             with self.subTest(source=source):
