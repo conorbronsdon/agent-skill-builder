@@ -350,6 +350,83 @@ class GateScopeTests(unittest.TestCase):
         self.assertEqual(validate_skill.ungated_side_effects(body), ["rm -r"])
 
 
+class PlainScalarQuoteTests(unittest.TestCase):
+    """Quotes are literal inside a plain scalar. Expected values are PyYAML's."""
+
+    make_skill = ValidateSkillTests.make_skill
+
+    def test_quotes_in_plain_scalars_are_literal(self):
+        for source, expected in (
+            ('Use when asked to check "this," "that," or anything else.',
+             'Use when asked to check "this," "that," or anything else.'),
+            ('Use when asked:"this" or:"that', 'Use when asked:"this" or:"that'),
+            ("Rock, 'n roll", "Rock, 'n roll"),
+            ('Check "this," "that" # note, "x', 'Check "this," "that"'),
+            ('use, "a #b" c', 'use, "a'),
+            ('C#, "x', 'C#, "x'),
+            ('see {"a, "b} or [x, "y', 'see {"a, "b} or [x, "y'),
+            ('Check\n  "this," "that," or\n  \'twas, "x # note', 'Check "this," "that," or \'twas, "x'),
+            ('\n  Check "this," "that', 'Check "this," "that'),
+            ('# note\n  Check, "that', 'Check, "that'),
+            ('\n    Check\n  - "this, \'that', 'Check - "this, \'that'),
+        ):
+            with self.subTest(source=source):
+                skill = self.make_skill("demo", "name: demo\ndescription: " + source)
+                self.assertEqual(validate(skill, "agentskills"), ([], []))
+                fm, _, error = parse_frontmatter((skill / "SKILL.md").read_text(encoding="utf-8"))
+                self.assertIsNone(error)
+                self.assertEqual(fm["description"], expected)
+
+    def test_unterminated_quoted_scalars_still_fail(self):
+        for field, source in (
+            ("description", '"unfinished, \'x\''),
+            ("description", "'it''s unfinished"),
+            ("allowed-tools", '[Read, "Bash]'),
+            ("allowed-tools", '[Read,\n  "Bash]'),
+            ("allowed-tools", '[Read, "Bash\n  Edit]'),
+            ("metadata", "{a: 'x}"),
+            ("metadata", '\n  author: "team'),
+            ("metadata", '\n  a: x\n  b: [y, "z]'),
+            ("hooks", '\n  a: "x\n  b: "y"'),
+            ("hooks", '\n  a: [x, "y\n  b: "z"'),
+            ("hooks", '\n  - "x\n  - "y"'),
+            ("hooks", '\n  - name: x\n    matcher: "Bash'),
+        ):
+            with self.subTest(source=source):
+                self.assertEqual(parse_frontmatter(f"---\n{field}: {source}\n---\n")[2],
+                                 f"invalid {field}: unterminated quoted scalar")
+
+    def test_quotes_still_protect_hashes_outside_plain_scalars(self):
+        for source, expected in (
+            ('"a, # b" # note', "a, # b"),
+            ('[a, "b # c"] # note', '[a, "b # c"]'),
+            ('["a", # it\'s\n  b: "c # d", # note\n  e]', '["a", b: "c # d", e]'),
+            ('[a, "b\n  # c", # it\'s\n  \'d, "e\n  f\'] # note', '[a, "b # c", \'d, "e f\']'),
+            ('\n  - "a # b" # note\n  - n: x\n    m: "c # d"', '- "a # b" - n: x m: "c # d"'),
+            ('\n  a: | # note\n    "b # c"\n    # d\n  e: f # note', 'a: | "b # c" # d e: f'),
+            ('\n  - >-\n    b, "c # d\n  - e # note', '- >- b, "c # d - e'),
+            ('\n  - "one\n    - two # x" # note\n  - b', '- "one - two # x" - b'),
+            ('\n  - m: ["one\n      two", c] # note\n    n: d', '- m: ["one two", c] n: d'),
+            ('\n  - "one\n  - two # x"\n  - b', '- "one - two # x" - b'),
+            ('\n  a:\n    b\n  c: "d # e"', 'a: b c: "d # e"'),
+            ('\n  a: [x, # note\n    y, "b # c"\n  ]\n  d: e', 'a: [x, y, "b # c" ] d: e'),
+            ('\n  a:b: "c # d"', 'a:b: "c # d"'),
+            ('\n  a: say\n    "b, \'c # note\n  d: "e # f"', 'a: say "b, \'c d: "e # f"'),
+        ):
+            with self.subTest(source=source):
+                fm, _, error = parse_frontmatter(f"---\nhooks: {source}\n---\n")
+                self.assertIsNone(error)
+                self.assertEqual(fm["hooks"], expected)
+
+    def test_plain_metadata_values(self):
+        for metadata in ('note: check "this," "that," ok', "note: rock, 'n roll # it's",
+                         'note: say\n    "this, \'that', '"a: b": c, "d',
+                         'note: |\n    it: "x\n  other: "y # z"'):
+            with self.subTest(metadata=metadata):
+                skill = self.make_skill("demo", "name: demo\ndescription: Demo.\nmetadata:\n  " + metadata)
+                self.assertEqual(validate(skill, "agentskills"), ([], []))
+
+
 class MetadataValueTests(unittest.TestCase):
     """The Agent Skills spec defines `metadata` as a map of string keys to
     string values. parse_frontmatter flattens nested lines into one string, so
