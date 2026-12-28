@@ -124,20 +124,26 @@ NESTED_ENTRY_RE = re.compile(
 CLOSED_QUOTE_RE = re.compile(r"""(?:"(?:[^"\\]|\\.)*"|'(?:[^']|'')*')""")
 
 
+def _flow_is_open(value):
+    """Is this a flow collection whose brackets have not all closed yet?"""
+    if not value.startswith(("[", "{")):
+        return False
+    chars = [char for _, char in _outside_quotes(value)]
+    return sum(c in "[{" for c in chars) > sum(c in "]}" for c in chars)
+
+
 def _nested_lines(lines):
     """Uncomment the lines of a nested block map or list, one entry at a time."""
     entry_indent = 0  # lines indented deeper than this continue the entry
-    style = None  # how to read them: "plain", "block", "quoted" or None for a new entry
+    style = None  # "plain", "block" or "open" while later lines can continue the entry
+    split_quote = False  # did a quoted string run past the end of a line?
     prefix = value = ""
     for line in lines:
         if not line.strip():
             continue
-        deeper = len(line) - len(line.lstrip()) > entry_indent
-        if style == "quoted":
-            if not deeper and value[0] in "[{":
-                break
+        if style == "open":
             value = f"{value} {line.strip()}"
-        elif style and deeper:
+        elif style and len(line) - len(line.lstrip()) > entry_indent:
             yield line.strip() if style == "block" else _uncomment_plain(line.strip())
             continue
         else:
@@ -148,17 +154,23 @@ def _nested_lines(lines):
         try:
             value = _uncomment(value)
         except ValueError:
-            style = "quoted"  # still open; the next line may close it
+            style, split_quote = "open", True  # the next line may close it
             continue
-        if style == "quoted" and value[0] in "'\"" and not CLOSED_QUOTE_RE.fullmatch(value):
+        if split_quote and value[0] in "'\"" and not CLOSED_QUOTE_RE.fullmatch(value):
             break  # text after the closing quote: an earlier quote was never closed
+        if _flow_is_open(value):
+            style = "open"
+            continue
         if BLOCK_SCALAR_RE.fullmatch(value):
             style = "block"
         else:
             style = "plain" if value and value[0] not in "'\"[{" else None
+        split_quote = False
         yield f"{prefix} {value}".strip()
-    if style == "quoted":
+    if split_quote:
         raise ValueError("unterminated quoted scalar")
+    if style == "open":
+        yield f"{prefix} {value}".strip()
 
 
 def _flow_value(lines):
