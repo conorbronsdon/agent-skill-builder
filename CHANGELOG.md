@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Treat quotation marks inside an unquoted value as ordinary text, as YAML does. `description: Use when asked to check "this," "that," or anything else.` failed with `unterminated quoted scalar`. Text after ` #` in an unquoted value is now always a comment, even between quotation marks. A quoted string inside a flow collection may now span lines. Unterminated quoted values and flow collections still fail.
+- Treat quotation marks inside an unquoted value as ordinary text, as YAML does. `description: Use when asked to check "this," "that," or anything else.` failed with `unterminated quoted scalar`. Text after ` #` in an unquoted value is now always a comment, even between quotation marks. In a top-level field such as `allowed-tools: [...]`, a quoted string inside the collection may now span lines; inside `metadata` and nested entries it still may not. Unterminated quoted values and flow collections still fail.
 
 - Preserve the weekly spec checker exit status when saving its log. Reject invalid or future snapshot dates and avoid reading unrelated tables.
 
