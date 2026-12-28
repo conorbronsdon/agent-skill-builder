@@ -1,24 +1,40 @@
-<!doctype html><html><head><meta charset="utf-8"><style>
-*{margin:0;padding:0;box-sizing:border-box}
-html,body{width:1280px;height:640px}
-body{background:#0d0e14;font-family:'DejaVu Sans Mono','JetBrains Mono',Consolas,monospace;overflow:hidden}
-.wrap{display:flex;height:100%;align-items:center}
-.left{width:600px;padding:0 0 0 80px}
-.bar{width:72px;height:7px;background:#a970ff;margin-bottom:34px;border-radius:2px}
-h1{font-size:44px;font-weight:700;color:#f4f5f8;letter-spacing:-1px;line-height:1.05}
-.tag{margin-top:22px;font-size:23px;color:#9aa0b0;line-height:1.5}
-.foot{position:absolute;left:80px;bottom:60px;font-size:19px;color:#7d7f93}
-.right{flex:1;display:flex;justify-content:center;align-items:center}
-.term{width:500px;background:#191b26;border-radius:10px;overflow:hidden;box-shadow:0 18px 50px rgba(0,0,0,.45)}
-.tb{height:38px;background:#22252f;display:flex;align-items:center;padding:0 14px;gap:8px}
-.d{width:11px;height:11px;border-radius:50%}
-.tt{flex:1;text-align:center;font-size:14px;color:#9aa0b0;margin-right:39px}
-.body{padding:20px 22px;font-size:16px;line-height:1.85}
-.g{color:#4ade80}.p{color:#a970ff}.w{color:#e6e8ef}.m{color:#7d7f93}.r{color:#ff5a3c}.y{color:#fbbf24}
-</style></head><body><div class="wrap">
-<div class="left"><div class="bar"></div><h1>agent-skill-<br>builder</h1><div class="tag">A skill that builds skills,<br>and doesn't rot.</div></div>
-<div class="right"><div class="term">
-<div class="tb"><div class="d" style="background:#ff5f57"></div><div class="d" style="background:#febc2e"></div><div class="d" style="background:#28c840"></div><div class="tt">validate_skill.py</div></div>
-<div class="body"><div><span class="g">$</span> <span class="w">validate_skill.py ./skills</span></div><div><span class="g">PASS</span> <span class="w">frontmatter</span> <span class="m">spec 2026-07</span></div><div><span class="y">WARN</span> <span class="w">description</span> <span class="m">261/250</span></div><div><span class="r">FAIL</span> <span class="w">unscoped Bash grant</span></div><div><span class="m">exit 1</span></div></div></div></div>
-<div class="foot">Conor Bronsdon &middot; Chain of Thought</div>
-</div></body></html>
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>agent-skill-builder social preview</title>
+<!-- Panel is output of scripts/validate_skill.py on examples/portable-skill and the broken skill from demo.tape. -->
+<!-- Render with card.py from https://github.com/conorbronsdon/agent-skills/tree/main/social-preview -->
+<style>
+:root{--bg:#101216;--ink:#f5f4ef;--muted:#a9adb8;--panel:#1a1d24;--accent:#ffd84d;--bad:#ff7a66;--good:#6fdc9a;
+  --sans:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;--mono:"JetBrains Mono",Consolas,Menlo,"DejaVu Sans Mono",monospace}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{width:1280px;height:640px;overflow:hidden}
+body{background:var(--bg);color:var(--ink);font-family:var(--sans);display:grid;grid-template-columns:550px 1fr;gap:50px;padding:64px}
+.copy{display:flex;flex-direction:column}
+h1{font:700 60px/1.05 var(--mono);letter-spacing:-2px}
+.headline{font-size:39px;line-height:1.22;font-weight:600;margin-top:30px}
+.support{font-size:25px;line-height:1.4;color:var(--muted);margin-top:22px}
+.foot{margin-top:auto;font-size:21px;color:var(--muted)}
+.panel{align-self:center;background:var(--panel);border-top:6px solid var(--accent);border-radius:4px;padding:34px 32px;font:23px/1.6 var(--mono);white-space:pre-wrap}
+.m{color:var(--muted)}.a{color:var(--accent)}.b{color:var(--bad)}.g{color:var(--good)}
+/* card */
+:root{--accent:#a78bfa}
+
+body{display:flex;flex-direction:column;gap:0;padding:52px 64px 44px}
+.copy{display:contents}
+.headline{font-size:39px;margin-top:16px}.support{font-size:25px;margin-top:8px}
+.panel{align-self:stretch;order:1;margin-top:26px;padding:26px 28px;font-size:22px;line-height:1.5}
+.foot{order:2;margin-top:auto}.y{color:#ffc766}
+</style></head><body>
+<div class="copy">
+  <h1>agent-skill-builder</h1>
+  <p class="headline">Builds agent skills and fails the broken ones</p>
+  <p class="support">For Claude Code or the portable Agent Skills format</p>
+  <p class="foot">Conor Bronsdon &middot; Chain of Thought</p>
+</div>
+<div class="panel"><span class="m">$</span> validate_skill.py portable-skill bad-example
+
+portable-skill [claude-code]: <span class="g">PASS</span>
+
+bad-example [claude-code]: <span class="b">FAIL</span>
+  <span class="b">ERROR:</span> broken relative link: references/missing.md
+  <span class="y">warning:</span> `allowed-tools` grants unscoped `Bash`; scope the grant to required commands</div>
+</body></html>
