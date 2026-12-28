@@ -121,25 +121,44 @@ NESTED_ENTRY_RE = re.compile(
 )
 
 
+CLOSED_QUOTE_RE = re.compile(r"""(?:"(?:[^"\\]|\\.)*"|'(?:[^']|'')*')""")
+
+
 def _nested_lines(lines):
     """Uncomment the lines of a nested block map or list, one entry at a time."""
-    scalar_indent = None  # set while lines indented deeper continue a plain or block scalar
-    literal = False  # in a block scalar, where " #" is text
+    entry_indent = 0  # lines indented deeper than this continue the entry
+    style = None  # how to read them: "plain", "block", "quoted" or None for a new entry
+    prefix = value = ""
     for line in lines:
         if not line.strip():
             continue
-        indent = len(line) - len(line.lstrip())
-        if scalar_indent is not None and indent > scalar_indent:
-            yield line.strip() if literal else _uncomment_plain(line.strip())
+        deeper = len(line) - len(line.lstrip()) > entry_indent
+        if style == "quoted":
+            if not deeper and value[0] in "[{":
+                break
+            value = f"{value} {line.strip()}"
+        elif style and deeper:
+            yield line.strip() if style == "block" else _uncomment_plain(line.strip())
             continue
-        margin, dashes, key, value = NESTED_ENTRY_RE.match(line).groups()
-        value = _uncomment(value)
-        if value and value[0] not in "'\"[{":
-            scalar_indent = len(margin + dashes) if key else len(margin) if dashes else 0
         else:
-            scalar_indent = None
-        literal = bool(BLOCK_SCALAR_RE.fullmatch(value))
-        yield " ".join(s for s in (dashes.strip(), key, value) if s)
+            margin, dashes, key, value = NESTED_ENTRY_RE.match(line).groups()
+            prefix = " ".join(s for s in (dashes.strip(), key) if s)
+            if prefix:
+                entry_indent = len(margin + dashes) if key else len(margin)
+        try:
+            value = _uncomment(value)
+        except ValueError:
+            style = "quoted"  # still open; the next line may close it
+            continue
+        if style == "quoted" and value[0] in "'\"" and not CLOSED_QUOTE_RE.fullmatch(value):
+            break  # text after the closing quote: an earlier quote was never closed
+        if BLOCK_SCALAR_RE.fullmatch(value):
+            style = "block"
+        else:
+            style = "plain" if value and value[0] not in "'\"[{" else None
+        yield f"{prefix} {value}".strip()
+    if style == "quoted":
+        raise ValueError("unterminated quoted scalar")
 
 
 def _flow_value(lines):

@@ -387,6 +387,8 @@ class PlainScalarQuoteTests(unittest.TestCase):
             ("metadata", "{a: 'x}"),
             ("metadata", '\n  author: "team'),
             ("metadata", '\n  a: x\n  b: [y, "z]'),
+            ("hooks", '\n  a: "x\n  b: "y"'),
+            ("hooks", '\n  - "x\n  - "y"'),
             ("hooks", '\n  - name: x\n    matcher: "Bash'),
         ):
             with self.subTest(source=source):
@@ -402,6 +404,10 @@ class PlainScalarQuoteTests(unittest.TestCase):
             ('\n  - "a # b" # note\n  - n: x\n    m: "c # d"', '- "a # b" - n: x m: "c # d"'),
             ('\n  a: | # note\n    "b # c"\n    # d\n  e: f # note', 'a: | "b # c" # d e: f'),
             ('\n  - >-\n    b, "c # d\n  - e # note', '- >- b, "c # d - e'),
+            ('\n  - "one\n    - two # x" # note\n  - b', '- "one - two # x" - b'),
+            ('\n  - m: ["one\n      two", c] # note\n    n: d', '- m: ["one two", c] n: d'),
+            ('\n  - "one\n  - two # x"\n  - b', '- "one - two # x" - b'),
+            ('\n  a:\n    b\n  c: "d # e"', 'a: b c: "d # e"'),
             ('\n  a:b: "c # d"', 'a:b: "c # d"'),
             ('\n  a: say\n    "b, \'c # note\n  d: "e # f"', 'a: say "b, \'c d: "e # f"'),
         ):
