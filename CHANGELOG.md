@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Treat quotation marks inside an unquoted value as ordinary text, as YAML does. `description: Use when asked to check "this," "that," or anything else.` failed with `unterminated quoted scalar`. Text after ` #` in an unquoted value is now always a comment, even between quotation marks. Unterminated quoted values and flow collections still fail.
+
 - Preserve the weekly spec checker exit status when saving its log. Reject invalid or future snapshot dates and avoid reading unrelated tables.
 
 - Reject top-level `version` in the `agentskills` profile, as `skills-ref` does, and warn in the `claude-code` profile that the field is ignored. Move it to a quoted `metadata.version`. Add `--strict` for CI and `--json` for machine-readable batch reports.

@@ -61,7 +61,11 @@ FRONTMATTER = re.compile(r"\A---[ \t]*\n(.*?)^---[ \t]*(?:\n|\Z)(.*)\Z", re.M | 
 
 
 def _outside_quotes(text):
-    """Yield unquoted character offsets, including delimiters and comments."""
+    """Yield unquoted character offsets, including delimiters and comments.
+
+    For quoted scalars and flow collections only. In a plain scalar a quote is
+    an ordinary character, so use _uncomment_plain there.
+    """
     quote = None
     previous = None
     i = 0
@@ -87,7 +91,14 @@ def _outside_quotes(text):
         raise ValueError("unterminated quoted scalar")
 
 
+def _uncomment_plain(text):
+    return re.split(r"(?:^|\s)#", text, maxsplit=1)[0].rstrip()
+
+
 def _uncomment(value):
+    """Strip a trailing comment from a whole value; its first character sets the style."""
+    if not value.startswith(("'", '"', "[", "{")):
+        return _uncomment_plain(value)
     for i, char in _outside_quotes(value):
         if char == "#" and (i == 0 or value[i - 1].isspace()):
             return value[:i].rstrip()
@@ -105,6 +116,30 @@ def _unquote(value):
     return value
 
 
+NESTED_ENTRY_RE = re.compile(
+    r"""^(\s*)((?:-(?:\s+|$))*)((?:"[^"]*"|'[^']*'|[^\s:#'"\[{][^:#]*?)\s*:(?=\s|$))?\s*(.*)$"""
+)
+
+
+def _nested_lines(lines):
+    """Uncomment the lines of a nested block map or list, one entry at a time."""
+    plain_indent = None  # set while lines indented deeper continue a plain scalar
+    for line in lines:
+        if not line.strip():
+            continue
+        indent = len(line) - len(line.lstrip())
+        if plain_indent is not None and indent > plain_indent:
+            yield _uncomment_plain(line.strip())
+            continue
+        margin, dashes, key, value = NESTED_ENTRY_RE.match(line).groups()
+        value = _uncomment(value)
+        if value and value[0] not in "'\"[{":
+            plain_indent = len(margin + dashes) if key else len(margin)
+        else:
+            plain_indent = None
+        yield " ".join(s for s in (dashes.strip(), key, value) if s)
+
+
 def _field_value(first, continuation):
     """Measure scalar contents without counting block indicators or comments."""
     if first.startswith(("'", '"')):
@@ -119,7 +154,15 @@ def _field_value(first, continuation):
         if head.startswith("|"):
             return "\n".join(lines)
         return " ".join(s for s in lines if s)
-    parts = [head] + [_uncomment(line.strip()) for line in continuation]
+    if not head:
+        parts = _nested_lines(continuation)
+    elif head[0] in "[{":
+        flow = head  # keep the text so far: it says whether a quote opens a scalar
+        for line in continuation:
+            flow = _uncomment(f"{flow} {line.strip()}")
+        parts = [flow]
+    else:
+        parts = [head] + [_uncomment_plain(line.strip()) for line in continuation]
     return " ".join(s for s in parts if s)
 
 
