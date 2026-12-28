@@ -382,6 +382,7 @@ class PlainScalarQuoteTests(unittest.TestCase):
             ("description", "'it''s unfinished"),
             ("allowed-tools", '[Read, "Bash]'),
             ("allowed-tools", '[Read,\n  "Bash]'),
+            ("allowed-tools", '[Read, "Bash\n  Edit]'),
             ("metadata", "{a: 'x}"),
             ("metadata", '\n  author: "team'),
             ("metadata", '\n  a: x\n  b: [y, "z]'),
@@ -396,6 +397,7 @@ class PlainScalarQuoteTests(unittest.TestCase):
             ('"a, # b" # note', "a, # b"),
             ('[a, "b # c"] # note', '[a, "b # c"]'),
             ('["a", # it\'s\n  b: "c # d", # note\n  e]', '["a", b: "c # d", e]'),
+            ('[a, "b\n  # c", # it\'s\n  \'d, "e\n  f\'] # note', '[a, "b # c", \'d, "e f\']'),
             ('\n  - "a # b" # note\n  - n: x\n    m: "c # d"', '- "a # b" - n: x m: "c # d"'),
             ('\n  a: say\n    "b, \'c # note\n  d: "e # f"', 'a: say "b, \'c d: "e # f"'),
         ):

@@ -140,10 +140,24 @@ def _nested_lines(lines):
         yield " ".join(s for s in (dashes.strip(), key, value) if s)
 
 
+def _flow_value(lines):
+    """Join the lines of a flow collection, dropping each line's comment."""
+    text = ""
+    for line in lines:
+        try:
+            text = _uncomment(text)
+        except ValueError:
+            pass  # a quoted scalar is still open, so there is no comment to drop
+        text = f"{text} {line.strip()}".strip()
+    return _uncomment(text)
+
+
 def _field_value(first, continuation):
     """Measure scalar contents without counting block indicators or comments."""
     if first.startswith(("'", '"')):
         return _unquote(_uncomment(" ".join([first] + [s.strip() for s in continuation])).strip())
+    if first.startswith(("[", "{")):
+        return _flow_value([first] + continuation)
     head = _uncomment(first)
     if BLOCK_SCALAR_RE.fullmatch(head):
         lines = list(continuation)
@@ -156,11 +170,6 @@ def _field_value(first, continuation):
         return " ".join(s for s in lines if s)
     if not head:
         parts = _nested_lines(continuation)
-    elif head[0] in "[{":
-        flow = head  # keep the text so far: it says whether a quote opens a scalar
-        for line in continuation:
-            flow = _uncomment(f"{flow} {line.strip()}")
-        parts = [flow]
     else:
         parts = [head] + [_uncomment_plain(line.strip()) for line in continuation]
     return " ".join(s for s in parts if s)
