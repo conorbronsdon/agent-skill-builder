@@ -2,8 +2,6 @@
 
 # agent-skill-builder
 
-> **Maintenance mode.** This project is stable and receives security fixes. New features aren't planned, but issues and pull requests are still welcome.
-
 A Claude Code-first skill builder with portable Agent Skills validation and drift detection that can fail.
 
 [![GitHub stars](https://img.shields.io/github/stars/conorbronsdon/agent-skill-builder?style=social)](https://github.com/conorbronsdon/agent-skill-builder/stargazers)
@@ -118,6 +116,10 @@ Portable rules live in [references/portable-agent-skills.md](references/portable
 
 - [claude-code-skills](https://github.com/conorbronsdon/claude-code-skills) is my collection of production skills. This repository is the hardened home of its skill builder.
 - Anthropic's official [`skill-creator` plugin](https://github.com/anthropics/claude-plugins-official/tree/main/plugins/skill-creator) evaluates output quality through benchmarks and trigger tuning. This repository handles design and structural validation. Use both for skills worth hardening.
+
+## Contributing
+
+Issues and pull requests are welcome, including ideas for new checks and features.
 
 ## Author
 
