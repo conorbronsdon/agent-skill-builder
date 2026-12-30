@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Grant the builder its own validator through `allowed-tools`. In the default permission mode the validation step was blocked, so skills were delivered unchecked.
+- Check fenced ` ```! ` blocks for argument interpolation and side effects; only the inline form was checked. Ignore `` KEY=!`cmd` ``, which Claude Code never runs.
+- Accept a path to `SKILL.md` as well as its directory. Treat `Bash(*)` as unscoped. Warn on undocumented `context`, `effort` and `shell` values, on `agent` or `background` without `context: fork`, and on bodies over 20,000 characters (roughly 5,000 tokens).
+- Snapshot review (2026-12-30): the field set is unchanged, but `model` only applies when the user runs the skill. Add how injected commands fail, plugin path variables, missing-argument behavior and claude.ai upload limits.
+- Escape the argument placeholders that `SKILL.md` only documents. Claude Code replaced them with the user's input, so the model read "pair `argument-hint` with `migrate …`".
+- Migration now fixes legacy one-based arguments and reports the old command file instead of leaving it unmentioned.
+
 - Treat quotation marks in an unquoted value outside `[...]` and `{...}` as ordinary text, as YAML does. `description: Use when asked to check "this," "that," or anything else.` failed with `unterminated quoted scalar`. Text after ` #` in an unquoted value is now always a comment, even between quotation marks. Quoted strings in nested entries and flow collections may now span lines, except under `metadata`. An unterminated quote that starts a value, or sits inside a flow collection, still fails.
 
 - Preserve the weekly spec checker exit status when saving its log. Reject invalid or future snapshot dates and avoid reading unrelated tables.

@@ -51,14 +51,14 @@ Use `~/.claude/skills/` instead to make it available across projects. The builde
 
 ## Runtime-aware validation
 
-The validator has two profiles. Run it from the `agent-skill-builder` directory (the clone or the installed copy):
+The validator has two profiles. Run it from the `agent-skill-builder` directory (the clone or the installed copy). Pass a skill directory or its `SKILL.md`:
 
 ```bash
 python3 scripts/validate_skill.py --profile claude-code path/to/skill-dir
 python3 scripts/validate_skill.py --profile agentskills path/to/skill-dir
 ```
 
-The Claude Code profile understands invocation controls, arguments, forked contexts, current boolean aliases, dynamic injection, and the 1,536-character listing cap. The portable profile enforces required `name` and `description` fields, name-directory matching, portable fields, string-to-string `metadata` maps, and the 1,024-character description cap.
+The Claude Code profile understands invocation controls, arguments, forked contexts, current boolean aliases, dynamic injection, and the 1,536-character listing cap. It warns about undocumented `context`, `effort` and `shell` values, and about `agent` or `background` without `context: fork`. The portable profile enforces required `name` and `description` fields, name-directory matching, portable fields, string-to-string `metadata` maps, and the 1,024-character description cap.
 
 The parser supports common skill frontmatter including inline comments, folded
 and literal text, and block or single-line flow metadata maps. Duplicate keys
@@ -92,7 +92,7 @@ pip install "git+https://github.com/agentskills/agentskills#subdirectory=skills-
 
 The PyPI release (`pip install skills-ref`, 0.1.1) installs the same validator under the command name `agentskills`, so run `agentskills validate path/to/skill-dir` instead.
 
-Both profiles check broken links, unscoped tool grants, argument wiring, duplicate frontmatter keys, unsafe dynamic commands, oversized bodies, scaffold placeholders, and credential-shaped strings. Output is `PASS` or `FAIL` with CI-friendly exit codes.
+Both profiles check broken links, unscoped tool grants, argument wiring, duplicate frontmatter keys, unsafe dynamic commands (inline and fenced), bodies over 500 lines or roughly 5,000 tokens, scaffold placeholders, and credential-shaped strings. Output is `PASS` or `FAIL` with CI-friendly exit codes.
 
 ## Tests that prove the checks can fail
 

@@ -2,7 +2,7 @@
 """Validate agent skill directories against a runtime-specific profile.
 
 Usage:
-    validate_skill.py [--profile claude-code|agentskills] [--strict] [--json] <skill-dir> [...]
+    validate_skill.py [--profile claude-code|agentskills] [--strict] [--json] <skill-dir-or-SKILL.md> [...]
 
 Exit 0 = pass, 1 = errors or warnings in strict mode, 2 = bad usage.
 The parser intentionally supports the frontmatter shapes used by skills without
@@ -33,6 +33,14 @@ DESC_TARGET = 250
 CLAUDE_LISTING_CAP = 1536
 AGENT_SKILLS_DESC_CAP = 1024
 BODY_LINE_MAX = 500
+# Claude Code keeps an invoked skill's first 5,000 tokens after compaction, and
+# the Agent Skills spec recommends staying under that. Roughly 4 characters each.
+BODY_CHAR_MAX = 20_000
+DOCUMENTED_VALUES = {
+    "context": {"fork"},
+    "effort": {"low", "medium", "high", "xhigh", "max"},
+    "shell": {"bash", "powershell"},
+}
 
 SIDE_EFFECT_PATTERNS = [
     (r"git\s+push\b", "git push"),
@@ -501,11 +509,17 @@ def ungated_side_effects(body):
     })
 
 
+INLINE_INJECTION_RE = re.compile(r"(?:^|(?<=\s))!`([^`]+)`", re.M)
+FENCED_INJECTION_RE = re.compile(r"^[ \t]*```![^\n]*\n(.*?)^[ \t]*```", re.M | re.S)
+
+
 def injected_commands(body):
-    commands = []
-    for line in body.splitlines():
-        commands.extend(re.findall(r"!`([^`]+)`", line))
-    return commands
+    """Commands Claude Code runs before the model sees the skill.
+
+    The inline form only runs when `!` starts a line or follows whitespace. It
+    also runs inside ordinary code fences and code spans, so examples count.
+    """
+    return INLINE_INJECTION_RE.findall(body) + FENCED_INJECTION_RE.findall(body)
 
 
 def prose_lines(body):
@@ -537,6 +551,8 @@ def link_targets(prose):
 def validate(skill_dir, profile="claude-code"):
     errors, warnings = [], []
     directory = Path(skill_dir).resolve()
+    if directory.name == "SKILL.md" and directory.is_file():
+        directory = directory.parent
     skill_file = directory / "SKILL.md"
     if not skill_file.is_file():
         return [f"{directory}: no SKILL.md"], []
@@ -618,13 +634,23 @@ def validate(skill_dir, profile="claude-code"):
         if key in frontmatter and boolean_value(frontmatter[key]) is None:
             errors.append(f"`{key}` must be a recognized boolean value")
 
+    if profile == "claude-code":
+        for key, documented in DOCUMENTED_VALUES.items():
+            value = frontmatter.get(key, "")
+            if value and value not in documented:
+                warnings.append(f"`{key}: {value}` is not a documented value; use {', '.join(sorted(documented))}")
+        if frontmatter.get("context") != "fork":
+            for key in ("agent", "background"):
+                if key in frontmatter:
+                    warnings.append(f"`{key}` only applies with `context: fork`")
+
     if "$ARGUMENTS" in body and "argument-hint" not in frontmatter:
         warnings.append("body consumes $ARGUMENTS but frontmatter has no `argument-hint`")
     if "argument-hint" in frontmatter and not body_uses_arguments(body, frontmatter):
         warnings.append("`argument-hint` is declared but the body does not consume positional or named arguments")
 
     tools = frontmatter.get("allowed-tools", "")
-    if re.search(r"(?:^|[,\s\[])(?:-\s*)?Bash(?:$|[,\s\]])", tools):
+    if re.search(r"(?:^|[,\s\[])(?:-\s*)?Bash(?:\(\*\))?(?:$|[,\s\]])", tools):
         warnings.append("`allowed-tools` grants unscoped `Bash`; scope the grant to required commands")
 
     disabled = boolean_value(frontmatter.get("disable-model-invocation", "false"))
@@ -664,6 +690,11 @@ def validate(skill_dir, profile="claude-code"):
     body_lines = len(body.splitlines())
     if body_lines > BODY_LINE_MAX:
         warnings.append(f"body is {body_lines} lines (> {BODY_LINE_MAX}); move conditional detail to references")
+    if len(body) > BODY_CHAR_MAX:
+        warnings.append(
+            f"body is {len(body)} chars, over roughly 5,000 tokens; Claude Code can drop the rest after "
+            "compaction, so put key rules first and move conditional detail to references"
+        )
 
     if PLACEHOLDER_RE.search(prose_without_fences):
         warnings.append("possible unfilled scaffold placeholder outside a fenced template")
