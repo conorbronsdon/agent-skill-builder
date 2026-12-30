@@ -1,6 +1,7 @@
 import contextlib
 import io
 import json
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -242,6 +243,57 @@ class ValidateSkillTests(unittest.TestCase):
         )
         errors, _ = validate(skill)
         self.assertTrue(any("dynamic command injection performs" in error for error in errors))
+
+    def test_fenced_dynamic_commands_are_checked(self):
+        header = "name: ship\ndescription: Ships a release.\nargument-hint: '[branch]'"
+        for command, expected in [("git log $ARGUMENTS", "interpolates skill arguments"),
+                                  ("git status\ngit push origin main", "performs a side effect")]:
+            errors, _ = validate(self.make_skill("ship", header, f"```!\n{command}\n```"))
+            self.assertTrue(any(expected in error for error in errors), command)
+        for body in ("```!\ngit status --short\n```\n\nReview $ARGUMENTS.",
+                     "```bash\ngit log $ARGUMENTS\n```"):
+            self.assertEqual(validate(self.make_skill("ship", header, body))[0], [], body)
+
+    def test_inline_injection_only_counts_where_claude_code_runs_it(self):
+        header = "name: ship\ndescription: Ships a release.\nargument-hint: '[branch]'"
+        # Claude Code leaves `KEY=!` alone but does run examples in fences and code spans.
+        for body, runs in [("KEY=!`git log $0`", False), ("- Log: !`git log $0`", True),
+                           ("```markdown\n!`git log $0`\n```", True),
+                           ("Use `` !`git log $0` `` here.", True)]:
+            errors, _ = validate(self.make_skill("ship", header, body))
+            self.assertEqual(any("interpolates" in error for error in errors), runs, body)
+
+    def test_builder_only_consumes_arguments_once(self):
+        # Claude Code substitutes unescaped placeholders even in explanatory text.
+        body = (Path(validate_skill.__file__).parents[1] / "SKILL.md").read_text(encoding="utf-8")
+        self.assertEqual(re.findall(r"(?<!\\)\$(?:ARGUMENTS|\d)", body), ["$ARGUMENTS"])
+
+    def test_accepts_a_path_to_the_skill_file(self):
+        skill = self.make_skill("guide", "name: guide\ndescription: Guides when requested.")
+        self.assertEqual(validate(skill / "SKILL.md", "agentskills"), ([], []))
+        self.assertTrue(validate(skill / "OTHER.md")[0])
+
+    def test_wildcard_bash_grant_is_unscoped(self):
+        for tools, unscoped in [("Bash(*)", True), ("Read, Bash(*)", True), ("[Bash(*)]", True),
+                                ("Bash(git *)", False), ("Bash(* --help)", False)]:
+            skill = self.make_skill("guide", "name: guide\ndescription: Guides.\nallowed-tools: " + tools)
+            self.assertEqual(any("unscoped" in w for w in validate(skill)[1]), unscoped, tools)
+
+    def test_undocumented_or_inert_values_warn(self):
+        for extra, expected in [("context: forked", 1), ("effort: huge", 1), ("shell: zsh", 1),
+                                ("agent: Explore", 1), ("background: false", 1),
+                                ("context: fork\nagent: Explore\nbackground: false", 0),
+                                ("effort: xhigh\nshell: bash", 0)]:
+            skill = self.make_skill("guide", "name: guide\ndescription: Guides.\n" + extra, "- Do it.")
+            errors, warnings = validate(skill)
+            self.assertEqual((errors, len(warnings)), ([], expected), extra)
+
+    def test_body_size_is_measured_in_characters_as_well_as_lines(self):
+        header = "name: guide\ndescription: Guides when requested."
+        for size, over in [(19_000, False), (21_000, True)]:
+            for profile in ("claude-code", "agentskills"):
+                _, warnings = validate(self.make_skill("guide", header, "x" * size), profile)
+                self.assertEqual(any("5,000 tokens" in w for w in warnings), over)
 
     def test_relative_link_has_positive_and_negative_controls(self):
         skill = self.make_skill(
