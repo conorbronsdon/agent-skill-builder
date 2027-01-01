@@ -88,7 +88,7 @@ def _outside_quotes(text):
                     i += 2
                     continue
                 quote = None
-        elif char in "'\"" and (previous is None or previous in "{[,:"):
+        elif char in "'\"" and (previous is None or previous in "{[," or (previous == ":" and text[i - 1].isspace())):
             quote = char
         else:
             yield i, char
@@ -198,7 +198,10 @@ def _field_value(first, continuation):
     if first.startswith(("'", '"')):
         return _unquote(_uncomment(" ".join([first] + [s.strip() for s in continuation])).strip())
     if first.startswith(("[", "{")):
-        return _flow_value([first] + continuation)
+        value = _flow_value([first] + continuation)
+        if _flow_is_open(value):
+            raise ValueError("unclosed flow collection")
+        return value
     head = _uncomment(first)
     if BLOCK_SCALAR_RE.fullmatch(head):
         lines = list(continuation)
@@ -325,7 +328,7 @@ def metadata_issues(text):
     if start is None:
         return [], []
 
-    inline = _uncomment(lines[start].split(":", 1)[1].strip())
+    first = lines[start].split(":", 1)[1].strip()
     block = []
     for line in lines[start + 1:]:
         if line.strip() and not re.match(r"^\s", line):
@@ -333,6 +336,7 @@ def metadata_issues(text):
         if line.strip() and not line.lstrip().startswith("#"):
             block.append(line)
 
+    inline = _flow_value([first] + block) if first.startswith("{") else _uncomment(first)
     structural, typed, seen = [], [], set()
 
     def record(key, value, nested):
@@ -379,11 +383,14 @@ def metadata_issues(text):
             continue
         entry = re.match(r"^\s*(\"[^\"]*\"|'[^']*'|[^:#]+?)\s*:(?:\s+(.*))?$", line)
         if entry:
-            entries.append([entry.group(1), _uncomment((entry.group(2) or "").strip()), []])
+            entries.append([entry.group(1), (entry.group(2) or "").strip(), []])
         else:
             structural.append("invalid `metadata` entry; expected key: value")
     for key, value, nested in entries:
-        record(key, value, nested)
+        if value.startswith(("'", '"')) and nested:
+            value = " ".join([value] + [line.strip() for line in nested])
+            nested = []
+        record(key, _uncomment(value), nested)
     return structural, typed
 
 
