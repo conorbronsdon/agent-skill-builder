@@ -576,5 +576,21 @@ class MetadataValueTests(unittest.TestCase):
         ])
 
 
+class FlowSyntaxTests(unittest.TestCase):
+    make_skill = ValidateSkillTests.make_skill
+
+    def test_multiline_metadata(self):
+        for field in ('metadata:\n  note: "first\n    second"', 'metadata: {note: "first\n  second"}'):
+            with self.subTest(field=field):
+                skill = self.make_skill("demo", "name: demo\ndescription: Demo.\n" + field)
+                self.assertEqual(validate(skill, "agentskills"), ([], []))
+
+    def test_tools(self):
+        for tools, valid in [('[foo:"bar]', True), ('[Read, Grep', False), ('["Read]', False)]:
+            with self.subTest(tools=tools):
+                _, _, error = parse_frontmatter(f"---\nallowed-tools: {tools}\n---\nBody")
+                self.assertEqual(error is None, valid)
+
+
 if __name__ == "__main__":
     unittest.main()
